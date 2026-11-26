@@ -271,7 +271,7 @@ Soft dark (not pure black) inspired by quran.com dark palette:
 
 ### Storage
 - Single bucket: `course-files`
-- Path convention: `{course_id}/{section_id}/{renamed_filename}` for section files
+- Path convention: `{course_id}/{section_id}/{renamed_filename}` for section files. Replacements use `{course_id}/{section_id}/{unique_id}--{renamed_filename}` for the physical object; displayed and ZIP filenames remain the canonical renamed filename.
 - Path convention: `{course_id}/course-level/{renamed_filename}` for course files
 - Public URLs used for downloads
 

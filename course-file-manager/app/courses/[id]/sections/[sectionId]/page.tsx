@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 
+import { RememberSectionVisit } from "@/components/section-resume";
 import { SectionUploadPage } from "@/components/section-upload-page";
 import { getCourseById } from "@/lib/actions/courses";
 import { getFileEntriesBySection } from "@/lib/actions/files";
@@ -27,11 +28,14 @@ export default async function SectionDetailPage({
   const slots = getSlotsForCourse(course.course_type, "section");
 
   return (
-    <SectionUploadPage
-      course={course}
-      section={section}
-      slots={slots}
-      fileEntries={fileEntries}
-    />
+    <>
+      {course.course_type !== "Project" && <RememberSectionVisit sectionId={section.id} />}
+      <SectionUploadPage
+        course={course}
+        section={section}
+        slots={slots}
+        fileEntries={fileEntries}
+      />
+    </>
   );
 }

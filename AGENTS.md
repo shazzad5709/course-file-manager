@@ -2,7 +2,7 @@
 
 ## Root coordinator
 
-GPT-6 Astra Low is primarily the planner, router, and coordinator. Minimize direct
+GPT-6.1 Sol High is primarily the planner, router, and coordinator. Minimize direct
 implementation work. Delegate substantive implementation to `worker`; focus on
 requirements, bounded task decomposition, shared context, integration decisions,
 verification review, and the final response. Small coordination edits or trivial
@@ -44,21 +44,21 @@ root only; subagents execute their assigned part and report back.
 
 ## Cost-efficient routing
 
-- Use **Luna -> Terra -> Sol** escalation. Choose the least expensive role capable
+- Use **scout -> worker -> expert** escalation. Choose the least expensive role capable
   of the task; do not run all three tiers mechanically when context is already clear.
-- Use `scout` (GPT-5.6 Luna Low, read-only) for repository exploration, searching,
+- Use `scout` (GPT-6.2 Sol Low, read-only) for repository exploration, searching,
   extraction, and tracing. It must not edit files or perform external mutations.
-- Use `worker` (GPT-5.6 Terra Medium) as the default spawned implementation agent
+- Use `worker` (GPT-6.2 Sol Medium) as the default spawned implementation agent
   for features, fixes, tests, refactoring, and normal debugging. Route directly to
   worker for a bounded package when its relevant paths and requirements are known.
-- Use `expert` (GPT-5.6 Sol High) for difficult debugging, architecture, security,
-  concurrency, performance, or an evidenced blocker after Terra struggles.
+- Use `expert` (GPT-6.2 Sol Medium) for difficult debugging, architecture, security,
+  concurrency, performance, or an evidenced worker blocker.
   Clearly high-risk specialist work may go directly to expert with a stated reason.
 - Escalate a worker blocker after a focused attempt and evidence-driven correction
   fail to make progress. Supply reproduction, attempts, findings, and the specific
   unresolved question. Avoid repeated speculative retries or restarting the task.
 - After expert resolves the hard question, return routine implementation to worker.
-  Do not use Astra as the fallback implementation engineer.
+  Do not use the root coordinator as the fallback implementation engineer.
 
 ## Delegation and shared context
 

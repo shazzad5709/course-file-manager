@@ -44,5 +44,11 @@ async function Dashboard() {
     };
   });
 
-  return <CourseDashboard courses={dashboardCourses} />;
+  const resumeSections = sections.map(({ id, course_id, section_label }) => ({
+    id,
+    course_id,
+    section_label,
+  }));
+
+  return <CourseDashboard courses={dashboardCourses} sections={resumeSections} />;
 }

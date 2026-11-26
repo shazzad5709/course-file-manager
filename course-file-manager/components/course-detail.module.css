@@ -1,0 +1,89 @@
+.heading h1 { overflow-wrap: anywhere; }
+.courseName { color: var(--text-faded); font-weight: 400; }
+.content { display: grid; gap: 38px; padding-top: 26px; }
+.sections, .documents { min-width: 0; }
+.sectionHeading { margin-bottom: 16px; }
+.sectionHeading p { margin: 4px 0 0; color: var(--text-faded); font-size: 13px; }
+.sectionHeading > div:first-child { min-width: 0; }
+.sectionList { overflow: hidden; border: 1px solid var(--border); border-radius: 9px; background: var(--elevated); }
+.sectionRow { display: flex; align-items: center; gap: 8px; padding-right: 12px; }
+.sectionRow + .sectionRow { border-top: 1px solid var(--border); }
+.sectionLink { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 260px); align-items: center; gap: 24px; min-width: 0; flex: 1; padding: 15px 18px; color: inherit; text-decoration: none; }
+.sectionIdentity { min-width: 0; }
+.sectionIdentity h3 { margin: 0; font-size: 14px; font-weight: 650; }
+.sectionIdentity p { margin: 4px 0 0; color: var(--text-faded); font-size: 13px; overflow-wrap: anywhere; }
+.sectionProgress, .courseProgress { min-width: 0; }
+.courseProgress { width: min(100%, 280px); }
+.search { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; font-size: 13px; }
+.search label { font-weight: 600; white-space: nowrap; }
+.search input { width: min(100%, 300px); min-width: 0; border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; color: var(--text-default); background: var(--elevated); }
+.search input::placeholder { color: var(--text-faded); opacity: 1; }
+.searchCount { color: var(--text-faded); font-variant-numeric: tabular-nums; }
+.searchCount:empty { position: absolute; }
+.groups { display: grid; gap: 12px; margin-top: 20px; }
+.documentGroup {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--elevated);
+}
+.documentGroupHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background-alt);
+}
+.documentGroupHeading h3 { margin: 0; font-size: 14px; font-weight: 650; }
+.documentGroupHeading span { color: var(--text-faded); font-size: 13px; font-variant-numeric: tabular-nums; }
+.documentTarget:last-child > :first-child { border-bottom: 0; }
+.documentTarget:focus { position: relative; outline: 2px solid var(--workspace-accent); outline-offset: -2px; }
+.exportDialog {
+  width: min(610px, calc(100% - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+}
+.exportCounts { display: flex; flex-wrap: wrap; gap: 8px 18px; padding-block: 8px; border-block: 1px solid var(--border); color: var(--text-faded); }
+.exportCounts strong { color: var(--foreground); font-variant-numeric: tabular-nums; }
+.exportGaps { display: grid; gap: 16px; }
+.exportGaps h3 { margin-bottom: 6px; font-weight: 650; }
+.exportGaps details { border-top: 1px solid var(--border); }
+.exportGaps summary { padding-block: 9px; font-weight: 550; cursor: pointer; }
+.exportGaps summary span { color: var(--text-faded); font-weight: 400; }
+.exportGaps details ul { margin: 0 0 8px 18px; padding-inline-start: 16px; list-style: disc; color: var(--text-faded); }
+.exportGaps details a { display: inline-block; margin: 0 0 9px 18px; }
+.exportGaps :is(a, button) { color: var(--foreground); text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.exportGaps button { min-height: 30px; cursor: pointer; }
+.exportGaps button:disabled { cursor: default; opacity: .6; }
+.exportGaps :is(summary, a, button):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.exportMessage { color: var(--text-faded); }
+.exportError { color: var(--destructive); }
+.exportActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.project { margin-top: 26px; padding: 30px; }
+.project h2 { margin: 0; font-size: 20px; font-weight: 650; }
+.project p { max-width: 60ch; margin: 10px 0 0; color: var(--text-faded); line-height: 1.6; }
+.sectionLink:focus-visible, .search input:focus-visible { outline: 2px solid var(--workspace-accent); outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) { .sectionLink:hover { background: var(--background-alt); } .sectionLink:hover h3 { color: var(--workspace-accent); } }
+@media (min-width: 640px) {
+  .content :is(input, button, a), .documentTarget { scroll-margin-top: 9rem; }
+}
+@media (max-width: 639px) {
+  .sectionHeading { align-items: flex-start; flex-wrap: wrap; }
+  .content { padding-top: 20px; gap: 30px; }
+  .sectionLink { grid-template-columns: 1fr; gap: 12px; padding: 14px; }
+  .sectionProgress { max-width: 300px; }
+  .search { align-items: stretch; flex-direction: column; gap: 6px; }
+  .search input { width: 100%; font-size: 16px; }
+  .project { padding: 22px; }
+}
+@media (max-width: 639px), (pointer: coarse) {
+  .search input { min-height: 44px; }
+  .exportGaps :is(summary, a, button), .exportActions button { min-height: 44px; }
+  .exportGaps a { display: inline-flex; align-items: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .exportDialog { animation: none; }
+}

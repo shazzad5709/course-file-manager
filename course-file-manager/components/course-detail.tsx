@@ -1,36 +1,40 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, FileArchive, MoreHorizontal, Plus } from "lucide-react";
+import { MoreHorizontal, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { deleteCourse } from "@/lib/actions/courses";
 import { deleteFile, uploadCourseFile } from "@/lib/actions/files";
 import { deleteSection } from "@/lib/actions/sections";
-import { generateFilename } from "@/lib/naming";
 import {
   calculateSlotCompletion,
   getFileEntryKey,
   getSlotKey,
   hasCourseLevelRequirements,
 } from "@/lib/progress";
-import { getSlotsForCourse, type SlotDefinition } from "@/lib/slots";
+import { getSectionSlotGroups } from "@/lib/section-groups";
+import { getSlotsForCourse, isRequiredSlot, type SlotDefinition } from "@/lib/slots";
 import type {
   Course,
-  CourseType,
   FileEntry,
   Section,
 } from "@/lib/types";
-import { cn } from "@/lib/utils";
 import {
   buildCourseZip,
   downloadBlob,
   getCourseZipFilename,
 } from "@/lib/zip";
 import { CourseDialog } from "@/components/course-dialog";
+import { CourseExportReview } from "@/components/course-export-review";
+import { CourseReadiness } from "@/components/course-readiness";
 import { SectionDialog } from "@/components/section-dialog";
-import { SlotCard } from "@/components/slot-card";
+import { TheoryDocumentRow } from "@/components/theory-document-row";
+import { WorkspaceProgress } from "@/components/workspace-progress";
+import shell from "@/components/workspace-shell.module.css";
+import styles from "@/components/course-detail.module.css";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -41,24 +45,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Breadcrumb } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress";
 
 type CourseDetailProps = {
   course: Course;
@@ -80,15 +74,6 @@ const COURSE_LEVEL_GROUP_ORDER = [
   "Outline",
   "Other Documents",
 ];
-
-const COURSE_TYPE_STYLES: Record<CourseType, string> = {
-  Theory:
-    "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-200",
-  Lab:
-    "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200",
-  Project:
-    "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200",
-};
 
 function getCourseLevelGroupTitle(slot: SlotDefinition) {
   const category = slot.category;
@@ -135,29 +120,8 @@ function groupCourseLevelSlots(slots: SlotDefinition[]): CourseSlotGroup[] {
   );
 }
 
-function isCourseGroupComplete(
-  group: CourseSlotGroup,
-  entryBySlotKey: Map<string, FileEntry>,
-) {
-  return group.slots.every((slot) => entryBySlotKey.has(getSlotKey(slot)));
-}
-
-function getCourseGroupUploadedCount(
-  group: CourseSlotGroup,
-  entryBySlotKey: Map<string, FileEntry>,
-) {
-  return group.slots.filter((slot) => entryBySlotKey.has(getSlotKey(slot)))
-    .length;
-}
-
-function getSectionPeople(section: Section) {
-  const people = [`Teacher: ${section.teacher_initial}`];
-
-  if (section.role === "Module Leader" || section.role === "Both") {
-    people.push(`Module Leader: ${section.teacher_initial}`);
-  }
-
-  return people.join(" | ");
+function courseFileId(slot: SlotDefinition) {
+  return `course-file-${slot.category}`;
 }
 
 export function CourseDetail({
@@ -173,11 +137,22 @@ export function CourseDetail({
   const [sectionDialogOpen, setSectionDialogOpen] = useState(false);
   const [editingSection, setEditingSection] = useState<Section | null>(null);
   const [deletingSection, setDeletingSection] = useState<Section | null>(null);
-  const [isExportingZip, setIsExportingZip] = useState(false);
+  const [isDeletingCourse, setIsDeletingCourse] = useState(false);
+  const [isDeletingSection, setIsDeletingSection] = useState(false);
+  const deleteCoursePending = useRef(false);
+  const deleteSectionPending = useRef(false);
+  const [sectionSearch, setSectionSearch] = useState("");
+  const sectionSearchInput = useRef<HTMLInputElement>(null);
   const [courseEntries, setCourseEntries] = useState(courseLevelFileEntries);
+  const [pendingCourseFiles, setPendingCourseFiles] = useState(0);
+  const pendingCourseFilesRef = useRef(0);
   const sectionSlots = useMemo(
     () => getSlotsForCourse(course.course_type, "section"),
     [course.course_type],
+  );
+  const sectionSlotGroups = useMemo(
+    () => getSectionSlotGroups(sectionSlots, course.course_type),
+    [sectionSlots, course.course_type],
   );
   const courseLevelGroups = useMemo(
     () => groupCourseLevelSlots(courseLevelSlots),
@@ -192,30 +167,12 @@ export function CourseDetail({
 
     return map;
   }, [courseEntries]);
-  const completedCourseEntryBySlotKey = useMemo(() => {
-    const map = new Map<string, FileEntry>();
-
-    for (const entry of courseEntries) {
-      if (!entry.id.startsWith("optimistic:")) {
-        map.set(getFileEntryKey(entry), entry);
-      }
-    }
-
-    return map;
-  }, [courseEntries]);
   const showCourseLevelDocuments = hasCourseLevelRequirements(course, sections);
   const isProjectCourse = course.course_type === "Project";
   const courseLevelCompletion = calculateSlotCompletion(
-    courseLevelSlots,
-    courseEntries.filter((entry) => !entry.id.startsWith("optimistic:")),
+    showCourseLevelDocuments ? courseLevelSlots : [],
+    courseEntries,
   );
-
-  function getSectionCompletion(section: Section) {
-    return calculateSlotCompletion(
-      sectionSlots,
-      allFileEntries.filter((entry) => entry.section_id === section.id),
-    );
-  }
 
   function openCreateSectionDialog() {
     setEditingSection(null);
@@ -227,11 +184,10 @@ export function CourseDetail({
     setSectionDialogOpen(true);
   }
 
-  function prefetchSection(sectionId: string) {
-    router.prefetch(`/courses/${course.id}/sections/${sectionId}`);
-  }
-
   async function confirmDeleteCourse() {
+    if (deleteCoursePending.current) return;
+    deleteCoursePending.current = true;
+    setIsDeletingCourse(true);
     try {
       await deleteCourse(course.id);
       setDeleteCourseOpen(false);
@@ -242,14 +198,19 @@ export function CourseDetail({
       toast.error(
         error instanceof Error ? error.message : "Unable to delete course.",
       );
+    } finally {
+      deleteCoursePending.current = false;
+      setIsDeletingCourse(false);
     }
   }
 
   async function confirmDeleteSection() {
-    if (!deletingSection) {
+    if (!deletingSection || deleteSectionPending.current) {
       return;
     }
 
+    deleteSectionPending.current = true;
+    setIsDeletingSection(true);
     try {
       await deleteSection(deletingSection.id, course.id);
       setDeletingSection(null);
@@ -259,34 +220,15 @@ export function CourseDetail({
       toast.error(
         error instanceof Error ? error.message : "Unable to delete section.",
       );
+    } finally {
+      deleteSectionPending.current = false;
+      setIsDeletingSection(false);
     }
   }
 
   async function handleCourseFileUpload(slot: SlotDefinition, file: File) {
     const slotKey = getSlotKey(slot);
-    const optimisticEntry: FileEntry = {
-      id: `optimistic:${slotKey}`,
-      course_id: course.id,
-      section_id: null,
-      document_category: slot.category,
-      sub_category: slot.subCategory,
-      quiz_number: slot.quizNumber,
-      original_filename: file.name,
-      renamed_filename: generateFilename(slot, {
-        courseCode: course.course_code,
-        coordinatorInitial: course.coordinator_initial,
-        semester: course.semester,
-      }),
-      storage_path: "",
-      storage_url: "",
-      uploaded_at: new Date().toISOString(),
-    };
-
-    setCourseEntries((current) => [
-      optimisticEntry,
-      ...current.filter((entry) => getFileEntryKey(entry) !== slotKey),
-    ]);
-
+    trackCourseFiles(1);
     try {
       const uploadedEntry = await uploadCourseFile(
         file,
@@ -302,359 +244,224 @@ export function CourseDetail({
       ]);
 
       return uploadedEntry;
-    } catch (error) {
-      setCourseEntries((current) =>
-        current.filter((entry) => entry.id !== optimisticEntry.id),
-      );
-      throw error;
+    } finally {
+      trackCourseFiles(-1);
     }
+  }
+
+  function trackCourseFiles(change: 1 | -1) {
+    pendingCourseFilesRef.current += change;
+    setPendingCourseFiles(pendingCourseFilesRef.current);
   }
 
   async function handleCourseFileDelete(fileEntry: FileEntry) {
-    await deleteFile(fileEntry.id, fileEntry.storage_path);
-    setCourseEntries((current) =>
-      current.filter((entry) => entry.id !== fileEntry.id),
-    );
+    trackCourseFiles(1);
+    try {
+      await deleteFile(fileEntry.id, fileEntry.storage_path);
+      setCourseEntries((current) => current.filter((entry) => entry.id !== fileEntry.id));
+    } finally {
+      trackCourseFiles(-1);
+    }
   }
 
   async function handleExportZip() {
-    if (isExportingZip) {
-      return;
+    if (pendingCourseFilesRef.current > 0) {
+      throw new Error("Wait for uploads and deletions to finish before exporting.");
     }
+    const blob = await buildCourseZip({ course, sections, fileEntries: exportEntries });
+    downloadBlob(blob, getCourseZipFilename(course));
+    toast.success("Course ZIP exported.");
+  }
 
-    const exportEntries = [
-      ...courseEntries.filter((entry) => !entry.id.startsWith("optimistic:")),
-      ...allFileEntries.filter((entry) => entry.section_id !== null),
-    ];
+  const sectionCompletions = sections.map((section) => {
+    const entries = allFileEntries.filter((entry) => entry.section_id === section.id);
+    const uploadedSlots = new Set(entries.map(getFileEntryKey));
+    return {
+      section,
+      entries,
+      completion: calculateSlotCompletion(sectionSlots, entries),
+      missing: sectionSlots.filter((slot) => isRequiredSlot(slot) && !uploadedSlots.has(getSlotKey(slot))),
+    };
+  });
+  const exportEntries = [...courseEntries, ...sectionCompletions.flatMap(({ entries }) => entries)];
+  const missingSections = sectionCompletions.flatMap(({ section, missing }) =>
+    missing.length ? [{
+      id: section.id,
+      label: section.section_label,
+      href: `/courses/${course.id}/sections/${section.id}${course.course_type === "Theory" ? "?review=missing" : ""}`,
+      labels: missing.map((slot) => slot.label),
+    }] : [],
+  );
+  const missingCourseFiles = showCourseLevelDocuments
+    ? courseLevelSlots.filter((slot) => isRequiredSlot(slot) && !courseEntryBySlotKey.has(getSlotKey(slot)))
+      .map((slot) => ({ id: courseFileId(slot), label: slot.label }))
+    : [];
+  const requiredUploaded = sectionCompletions.reduce(
+    (total, { completion }) => total + completion.uploaded,
+    courseLevelCompletion.uploaded,
+  );
+  const completedSections = sectionCompletions.filter(
+    ({ completion }) => completion.required > 0 && completion.uploaded >= completion.required,
+  ).length;
+  const normalizedSectionSearch = sections.length > 4 ? sectionSearch.trim().toLowerCase() : "";
+  const visibleSections = sectionCompletions.filter(({ section }) =>
+    `${section.section_label} ${section.teacher_initial} ${section.role}`
+      .toLowerCase()
+      .includes(normalizedSectionSearch),
+  );
 
-    if (exportEntries.length === 0) {
-      toast.error("No uploaded files to export.");
-      return;
-    }
-
-    setIsExportingZip(true);
-
-    try {
-      const blob = await buildCourseZip({
-        course,
-        sections,
-        fileEntries: exportEntries,
-      });
-
-      downloadBlob(blob, getCourseZipFilename(course));
-      toast.success("Course ZIP exported.");
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "ZIP export failed.");
-    } finally {
-      setIsExportingZip(false);
-    }
+  function clearSectionSearch() {
+    setSectionSearch("");
+    sectionSearchInput.current?.focus();
   }
 
   return (
-    <div className="space-y-8">
-      <Breadcrumb
-        items={[
-          { label: "Dashboard", href: "/" },
-          { label: course.course_code },
-        ]}
-      />
-
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
-        <div className="space-y-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-3">
-              <h1 className="text-3xl font-semibold tracking-normal">
-                {course.course_code}
-              </h1>
-              <Badge
-                variant="outline"
-                className={cn(COURSE_TYPE_STYLES[course.course_type])}
-              >
-                {course.course_type}
-              </Badge>
-            </div>
-            <p className="mt-2 text-base text-[var(--text-faded)]">
-              {course.course_name}
-            </p>
+    <div className={shell.workspace}>
+      <div className={shell.toolbar}>
+        <Breadcrumb items={[{ label: "Dashboard", href: "/" }, { label: course.course_code }]} />
+        <div className={shell.toolbarMain}>
+          <div className={`${shell.heading} ${styles.heading}`}>
+            <h1>
+              <span className="font-mono text-[.88em]">{course.course_code}</span>{" "}
+              <span className={styles.courseName}>{course.course_name}</span>
+            </h1>
+            <p>{course.semester} <span aria-hidden="true"> · </span> Coordinator: {course.coordinator_initial} <span aria-hidden="true"> · </span> {course.course_type}</p>
           </div>
-        </div>
-
-        <div className="flex flex-col gap-4 lg:items-end">
-          <div className="flex flex-wrap gap-2 lg:justify-end">
+          <div className={shell.toolbarActions}>
             {!isProjectCourse ? (
-              <Button
-                variant="outline"
-                onClick={handleExportZip}
-                disabled={isExportingZip}
-              >
-                <FileArchive />
-                {isExportingZip ? "Exporting..." : "Export ZIP"}
-              </Button>
+              <CourseExportReview
+                requiredUploaded={requiredUploaded}
+                fileCount={exportEntries.length}
+                pendingFiles={pendingCourseFiles > 0}
+                missingSections={missingSections}
+                missingCourseFiles={missingCourseFiles}
+                onExport={handleExportZip}
+              />
             ) : null}
-            <Button variant="outline" onClick={() => setCourseDialogOpen(true)}>
-              Edit Course
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={() => setDeleteCourseOpen(true)}
-            >
-              Delete Course
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button aria-label="Course actions" variant="ghost" size="icon" className={shell.iconButton} />}>
+                <MoreHorizontal />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => setCourseDialogOpen(true)}>Edit course</DropdownMenuItem>
+                <DropdownMenuItem variant="destructive" onClick={() => setDeleteCourseOpen(true)}>Delete course</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
-
-          <dl className="grid w-full gap-3 rounded-lg border border-[var(--border)] bg-[var(--elevated)] p-3 text-sm sm:grid-cols-3 lg:w-[360px]">
-            <div>
-              <dt className="text-[var(--text-faded)]">Semester</dt>
-              <dd className="font-medium">{course.semester}</dd>
-            </div>
-            <div>
-              <dt className="text-[var(--text-faded)]">Coordinator</dt>
-              <dd className="font-medium">{course.coordinator_initial}</dd>
-            </div>
-            <div>
-              <dt className="text-[var(--text-faded)]">Sections</dt>
-              <dd className="font-medium">{sections.length}</dd>
-            </div>
-          </dl>
         </div>
       </div>
 
       {isProjectCourse ? (
-        <Card className="rounded-lg">
-          <CardContent className="py-10">
-            <div className="max-w-xl">
-              <p className="text-sm font-medium text-[var(--text-faded)]">
-                Project course workflow
-              </p>
-              <h2 className="mt-2 text-2xl font-semibold">Coming soon...</h2>
-              <p className="mt-3 text-sm leading-6 text-[var(--text-faded)]">
-                Project course uploads and exports are paused while the folder
-                structure and file distribution are finalized. You can still
-                edit or delete this course for now.
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {!isProjectCourse ? (
-        <section className="space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="text-xl font-semibold">Sections</h2>
-              <p className="mt-1 text-sm text-[var(--text-faded)]">
-                Manage section teachers and section-level progress.
-              </p>
-            </div>
-            <Button onClick={openCreateSectionDialog}>
-              <Plus />
-              Add Section
-            </Button>
-          </div>
-
-          {sections.length > 0 ? (
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {sections.map((section) => {
-                const sectionCompletion = getSectionCompletion(section);
-
-                return (
-                  <Card
-                    key={section.id}
-                    role="button"
-                    tabIndex={0}
-                    className="cursor-pointer rounded-lg transition hover:border-[var(--primary)] hover:ring-[var(--primary)]/30"
-                    onClick={() =>
-                      router.push(
-                        `/courses/${course.id}/sections/${section.id}`,
-                      )
-                    }
-                    onFocus={() => prefetchSection(section.id)}
-                    onMouseEnter={() => prefetchSection(section.id)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        router.push(
-                          `/courses/${course.id}/sections/${section.id}`,
-                        );
-                      }
-                    }}
-                  >
-                    <CardHeader>
-                      <CardTitle className="text-lg font-semibold">
-                        Section {section.section_label}
-                      </CardTitle>
-                      <CardDescription>
-                        {getSectionPeople(section)}
-                      </CardDescription>
-                      <CardAction onClick={(event) => event.stopPropagation()}>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger
-                            render={
-                              <Button
-                                aria-label={`Open actions for section ${section.section_label}`}
-                                variant="ghost"
-                                size="icon"
-                              />
-                            }
-                          >
-                            <MoreHorizontal />
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-32">
-                            <DropdownMenuItem
-                              onClick={() => openEditSectionDialog(section)}
-                            >
-                              Edit
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              variant="destructive"
-                              onClick={() => setDeletingSection(section)}
-                            >
-                              Delete
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </CardAction>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                      <Progress value={sectionCompletion.percentage}>
-                        <ProgressLabel>
-                          {sectionCompletion.uploaded} of{" "}
-                          {sectionCompletion.required} files uploaded
-                        </ProgressLabel>
-                        <ProgressValue />
-                      </Progress>
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
-          ) : (
-            <Card className="rounded-lg">
-              <CardContent className="flex flex-col items-center gap-4 py-10 text-center">
-                <div>
-                  <h3 className="text-lg font-semibold">No sections yet</h3>
-                  <p className="mt-2 max-w-md text-sm text-[var(--text-faded)]">
-                    Add the first section to start uploading section-level
-                    course files.
-                  </p>
-                </div>
-                <Button onClick={openCreateSectionDialog}>
-                  <Plus />
-                  Add your first section
-                </Button>
-              </CardContent>
-            </Card>
-          )}
+        <section className={`${shell.surface} ${styles.project}`}>
+          <h2>Coming soon...</h2>
+          <p>Project course uploads and exports are paused while the folder structure and file distribution are finalized. You can still edit or delete this course for now.</p>
         </section>
-      ) : null}
-
-      {!isProjectCourse && showCourseLevelDocuments ? (
-        <section className="space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <h2 className="text-xl font-semibold">
-                Course-level Documents
-              </h2>
-              <p className="mt-1 text-sm text-[var(--text-faded)]">
-                Module Leader files stored under this course.
-              </p>
-            </div>
-          </div>
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--elevated)] p-4">
-            <Progress value={courseLevelCompletion.percentage}>
-              <ProgressLabel>
-                {courseLevelCompletion.uploaded} of{" "}
-                {courseLevelCompletion.required} course-level files uploaded
-              </ProgressLabel>
-              <ProgressValue />
-            </Progress>
-          </div>
-          <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_280px] xl:items-start">
-            <div className="space-y-8">
-              {courseLevelGroups.map((group) => {
-                const isComplete = isCourseGroupComplete(
-                  group,
-                  completedCourseEntryBySlotKey,
-                );
-
-                return (
-                  <section key={group.title} className="space-y-3">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-lg font-semibold">{group.title}</h3>
-                      {isComplete ? (
-                        <span className="flex size-5 items-center justify-center rounded-full bg-emerald-500 text-white">
-                          <Check className="size-3" />
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="grid gap-4 lg:grid-cols-2">
-                      {group.slots.map((slot) => (
-                        <SlotCard
-                          key={getSlotKey(slot)}
-                          slot={slot}
-                          fileEntry={
-                            courseEntryBySlotKey.get(getSlotKey(slot)) ?? null
-                          }
-                          onUpload={handleCourseFileUpload}
-                          onDelete={handleCourseFileDelete}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                );
-              })}
-            </div>
-
-            <aside className="rounded-lg border border-[var(--border)] bg-[var(--elevated)] p-4 xl:sticky xl:top-20">
+      ) : (
+        <div className={styles.content}>
+          <section className={styles.sections}>
+            <div className={`${shell.sectionHeader} ${styles.sectionHeading}`}>
               <div>
-                <h3 className="text-sm font-semibold">Upload checklist</h3>
-                <p className="mt-1 text-xs text-[var(--text-faded)]">
-                  Track which course-level sections are complete.
-                </p>
+                <h2>Sections</h2>
+                <p>{sections.length} {sections.length === 1 ? "section" : "sections"}{sections.length > 0 ? ` · ${completedSections} complete · ${sections.length - completedSections} remaining` : ""}</p>
               </div>
-              <ul className="mt-4 space-y-2">
-                {courseLevelGroups.map((group) => {
-                  const groupUploadedCount = getCourseGroupUploadedCount(
-                    group,
-                    completedCourseEntryBySlotKey,
-                  );
-                  const isComplete = groupUploadedCount === group.slots.length;
-
-                  return (
-                    <li key={group.title}>
-                      <div className="flex items-start gap-2 rounded-md px-2 py-1.5">
-                        <span
-                          className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border text-[10px] ${
-                            isComplete
-                              ? "border-emerald-500 bg-emerald-500 text-white"
-                              : "border-[var(--border)] text-[var(--text-faded)]"
-                          }`}
-                        >
-                          {isComplete ? <Check className="size-3" /> : null}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p
-                            className={`text-xs font-medium ${
-                              isComplete
-                                ? "text-[var(--text-faded)]"
-                                : "text-[var(--text-default)]"
-                            }`}
-                          >
-                            {group.title}
-                          </p>
-                          <p className="text-xs text-[var(--text-faded)]">
-                            {groupUploadedCount}/{group.slots.length}
-                          </p>
-                        </div>
+              <Button className={shell.primaryButton} onClick={openCreateSectionDialog}><Plus /> Add Section</Button>
+            </div>
+            {sections.length > 4 ? (
+              <div className={styles.search}>
+                <label htmlFor="section-search">Find section</label>
+                <input
+                  ref={sectionSearchInput}
+                  id="section-search"
+                  type="search"
+                  value={sectionSearch}
+                  onChange={(event) => setSectionSearch(event.target.value)}
+                  placeholder="Search sections or teachers"
+                />
+                <span className={styles.searchCount} role="status">
+                  {normalizedSectionSearch ? `${visibleSections.length} of ${sections.length} sections` : ""}
+                </span>
+              </div>
+            ) : null}
+            {sections.length === 0 ? (
+              <div className={shell.empty}>
+                <h3>No sections yet</h3>
+                <p>Add the first section to start uploading section-level course files.</p>
+                <Button className={shell.primaryButton} onClick={openCreateSectionDialog}><Plus /> Add your first section</Button>
+              </div>
+            ) : visibleSections.length === 0 ? (
+              <div className={shell.empty}>
+                <h3>No matching sections</h3>
+                <p>Try another section label, teacher initial, or role.</p>
+                <Button variant="outline" className={shell.secondaryButton} onClick={clearSectionSearch}>Clear search</Button>
+              </div>
+            ) : (
+              <div className={styles.sectionList}>
+                {visibleSections.map(({ section, completion }) => (
+                  <div key={section.id} className={styles.sectionRow}>
+                    <Link href={`/courses/${course.id}/sections/${section.id}`} className={styles.sectionLink}>
+                      <div className={styles.sectionIdentity}>
+                        <h3>Section {section.section_label}</h3>
+                        <p>Teacher: {section.teacher_initial}{section.role === "Module Leader" || section.role === "Both" ? ` · Module Leader: ${section.teacher_initial}` : ""}</p>
                       </div>
-                    </li>
+                      <div className={styles.sectionProgress}><WorkspaceProgress uploaded={completion.uploaded} required={completion.required} compact showRemaining inLink /></div>
+                    </Link>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger render={<Button aria-label={`Open actions for section ${section.section_label}`} variant="ghost" size="icon" className={shell.iconButton} />}><MoreHorizontal /></DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-32">
+                        <DropdownMenuItem onClick={() => openEditSectionDialog(section)}>Edit</DropdownMenuItem>
+                        <DropdownMenuItem variant="destructive" onClick={() => setDeletingSection(section)}>Delete</DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+          <CourseReadiness courseId={course.id} groups={sectionSlotGroups} sections={sectionCompletions} />
+          {showCourseLevelDocuments ? (
+            <section className={styles.documents}>
+              <div className={`${shell.sectionHeader} ${styles.sectionHeading}`}>
+                <div><h2>Course-level documents</h2><p>Module Leader files</p></div>
+                <div className={styles.courseProgress}><WorkspaceProgress uploaded={courseLevelCompletion.uploaded} required={courseLevelCompletion.required} label="Course-level files" compact showRemaining /></div>
+              </div>
+              <div className={styles.groups}>
+                {courseLevelGroups.map((group) => {
+                  const completion = calculateSlotCompletion(group.slots, courseEntries);
+                  return (
+                    <section key={group.title} className={styles.documentGroup}>
+                      <header className={styles.documentGroupHeading}>
+                        <h3>{group.title}</h3>
+                        <span>{completion.uploaded} / {completion.required} required</span>
+                      </header>
+                      {group.slots.map((slot) => {
+                        const key = getSlotKey(slot);
+                        return (
+                          <div
+                            key={key}
+                            id={courseFileId(slot)}
+                            tabIndex={-1}
+                            aria-label={slot.label}
+                            role="group"
+                            data-document-row-target
+                            className={styles.documentTarget}
+                          >
+                            <TheoryDocumentRow
+                              slot={slot}
+                              fileEntry={courseEntryBySlotKey.get(key) ?? null}
+                              onUpload={handleCourseFileUpload}
+                              onDelete={handleCourseFileDelete}
+                            />
+                          </div>
+                        );
+                      })}
+                    </section>
                   );
                 })}
-              </ul>
-            </aside>
-          </div>
-        </section>
-      ) : null}
+              </div>
+            </section>
+          ) : null}
+        </div>
+      )}
 
       {courseDialogOpen ? (
         <CourseDialog
@@ -677,7 +484,7 @@ export function CourseDetail({
         />
       ) : null}
 
-      <AlertDialog open={deleteCourseOpen} onOpenChange={setDeleteCourseOpen}>
+      <AlertDialog open={deleteCourseOpen} onOpenChange={(open) => { if (!deleteCoursePending.current) setDeleteCourseOpen(open); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete course?</AlertDialogTitle>
@@ -687,12 +494,13 @@ export function CourseDetail({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={isDeletingCourse}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-white hover:bg-destructive/90"
+              disabled={isDeletingCourse}
               onClick={confirmDeleteCourse}
             >
-              Delete
+              {isDeletingCourse ? "Deleting..." : "Delete"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -701,7 +509,7 @@ export function CourseDetail({
       <AlertDialog
         open={Boolean(deletingSection)}
         onOpenChange={(open) => {
-          if (!open) {
+          if (!open && !deleteSectionPending.current) {
             setDeletingSection(null);
           }
         }}
@@ -715,12 +523,13 @@ export function CourseDetail({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={isDeletingSection}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-white hover:bg-destructive/90"
+              disabled={isDeletingSection}
               onClick={confirmDeleteSection}
             >
-              Delete
+              {isDeletingSection ? "Deleting..." : "Delete"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

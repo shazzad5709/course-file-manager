@@ -56,6 +56,27 @@ The schema creates these tables:
 - `sections`
 - `file_entries`
 
+### Upgrade an existing database
+
+Run [the unique slot migration](supabase/migrations/20261118000000_unique_file_slots.sql)
+in the Supabase SQL Editor to enforce one file record per section or course slot.
+Use it with the updated app. The migration allows reads while temporarily
+blocking writes to `file_entries` and leaves existing records and files intact.
+
+If duplicate slots block the migration, this query identifies the records to review.
+Resolve which file belongs in each slot before rerunning the migration.
+
+```sql
+select
+  section_id is null as course_level,
+  coalesce(section_id, course_id) as owner_id,
+  document_category,
+  array_agg(id order by uploaded_at, id) as file_entry_ids
+from public.file_entries
+group by section_id is null, coalesce(section_id, course_id), document_category
+having count(*) > 1;
+```
+
 ## Storage Setup
 
 Create one Supabase Storage bucket:
@@ -72,5 +93,10 @@ The app will use these path conventions:
 
 - Section files: `{course_id}/{section_id}/{renamed_filename}`
 - Course-level files: `{course_id}/course-level/{renamed_filename}`
+
+If a storage path is already occupied, uploads ask the user to refresh.
+An object may belong to another upload whose database record is pending.
+If the conflict persists with no file record, verify that no upload is in
+progress before resolving the orphaned object in Supabase.
 
 Because V1 has no authentication, keep the deployed app URL private. Later versions should add Supabase Auth and replace permissive access with user-scoped row-level security policies.

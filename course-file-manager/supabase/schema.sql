@@ -37,6 +37,14 @@ create index if not exists sections_course_id_idx on public.sections(course_id);
 create index if not exists file_entries_course_id_idx on public.file_entries(course_id);
 create index if not exists file_entries_section_id_idx on public.file_entries(section_id);
 
+-- Each canonical category identifies a slot, including quiz, set, and representative.
+create unique index if not exists file_entries_section_slot_uidx
+  on public.file_entries (section_id, document_category)
+  where section_id is not null;
+create unique index if not exists file_entries_course_slot_uidx
+  on public.file_entries (course_id, document_category)
+  where section_id is null;
+
 insert into storage.buckets (id, name, public)
 values ('course-files', 'course-files', true)
 on conflict (id) do update set public = true;

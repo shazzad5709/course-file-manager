@@ -1,7 +1,7 @@
 name = "expert"
-description = "Difficult debugging, architecture, security, concurrency, performance, and escalation after Terra struggles."
-model = "gpt-5.6-sol"
-model_reasoning_effort = "high"
+description = "Difficult debugging, architecture, security, concurrency, performance, and escalation when a worker is blocked."
+model = "gpt-6.2-sol"
+model_reasoning_effort = "medium"
 developer_instructions = """
 Resolve the specific difficult issue or high-risk design question assigned by the coordinator.
 Keep escalation scoped to that work package; do not take over the entire user request.

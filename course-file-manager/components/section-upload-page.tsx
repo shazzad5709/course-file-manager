@@ -1,12 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Check, FileArchive } from "lucide-react";
 import { toast } from "sonner";
 
 import {
   deleteFile,
   getFileEntriesBySection,
+  replaceFile,
   uploadFile,
 } from "@/lib/actions/files";
 import { getUploadExtensionOverride } from "@/lib/file-extensions";
@@ -15,6 +17,8 @@ import {
   getAlreadyFormattedQuizQuestionFilename,
 } from "@/lib/naming";
 import { isRequiredSlot, type SlotDefinition } from "@/lib/slots";
+import { getFileEntryKey, getSlotKey } from "@/lib/progress";
+import { getSectionSlotGroups, type SectionSlotGroup } from "@/lib/section-groups";
 import type { Course, FileEntry, Section } from "@/lib/types";
 import {
   buildSectionZip,
@@ -22,6 +26,14 @@ import {
   getSectionZipFilename,
 } from "@/lib/zip";
 import { SlotCard } from "@/components/slot-card";
+import {
+  getRepresentativeSlots,
+  RepresentativeBatchButton,
+  RepresentativeBatchUpload,
+  type RepresentativeUpload,
+  type RepresentativeUploadResult,
+} from "@/components/representative-batch-upload";
+import { TheorySectionWorkspace } from "@/components/theory-section-workspace";
 import { Breadcrumb } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import {
@@ -37,48 +49,6 @@ type SectionUploadPageProps = {
   fileEntries: FileEntry[];
 };
 
-type SlotGroup = {
-  title: string;
-  slots: SlotDefinition[];
-};
-
-const GROUP_ORDER = [
-  "CER",
-  "Mid",
-  "Final",
-  "Quiz 1",
-  "Quiz 2",
-  "Quiz 3",
-  "Assignment",
-  "Presentation",
-  "Gradesheet",
-  "Attendance report",
-  "Class Routine",
-  "Lecture Sample",
-  "Teacher's Profile",
-  "Lab Final",
-  "Lab Performance",
-  "Lab Reports",
-  "Lab Experiment List",
-  "Lab Assignment List",
-  "Project Final",
-  "Project Reports",
-  "Project List",
-  "Other Documents",
-];
-
-const LAB_GROUP_ORDER = [
-  "Lab Final",
-  "Lab Performance",
-  "Lab Report",
-  "Gradesheet",
-  "Attendance",
-  "CER",
-  "CV / Teacher Profile",
-  "Class Routine",
-  "BLC Link",
-  "Other Documents",
-];
 
 const RECORD_GROUP_TITLES = new Set(["Gradesheet", "Attendance report"]);
 
@@ -87,16 +57,6 @@ const DOCUMENT_GROUP_TITLES = new Set([
   "Lecture Sample",
   "Teacher's Profile",
 ]);
-
-function getSlotKey(slot: SlotDefinition) {
-  return `${slot.category}:${slot.subCategory ?? ""}:${slot.quizNumber ?? ""}`;
-}
-
-function getFileEntryKey(fileEntry: FileEntry) {
-  return `${fileEntry.document_category}:${fileEntry.sub_category ?? ""}:${
-    fileEntry.quiz_number ?? ""
-  }`;
-}
 
 function getDefaultQuizQuestionSlotKey(slot: SlotDefinition) {
   const match = slot.category.match(/^theory_quiz_([123])_question_set_b$/);
@@ -116,7 +76,7 @@ function isQuizQuestionSlot(slot: SlotDefinition) {
   );
 }
 
-function isQuizGroup(group: SlotGroup) {
+function isQuizGroup(group: SectionSlotGroup) {
   return group.title.startsWith("Quiz ");
 }
 
@@ -136,77 +96,8 @@ function getQuizQuestionSetForPreview(
   return null;
 }
 
-function getGroupTitle(slot: SlotDefinition) {
-  const category = slot.category;
-
-  if (category.startsWith("lab_final_")) return "Lab Final";
-  if (category.startsWith("lab_performance_")) return "Lab Performance";
-  if (category.startsWith("lab_report_")) return "Lab Report";
-  if (category === "lab_tabulation_sheet") return "Gradesheet";
-  if (category === "lab_attendance_report") return "Attendance";
-  if (category === "lab_cer") return "CER";
-  if (category === "lab_cv") return "CV / Teacher Profile";
-  if (category === "lab_class_schedule") return "Class Routine";
-  if (category === "lab_blc_link_record") return "BLC Link";
-
-  if (category.endsWith("_cer")) return "CER";
-  if (category.includes("mid_script")) return "Mid";
-  if (category.includes("final_script")) return "Final";
-  if (category.includes("quiz_1")) return "Quiz 1";
-  if (category.includes("quiz_2")) return "Quiz 2";
-  if (category.includes("quiz_3")) return "Quiz 3";
-  if (category.includes("assignment")) return "Assignment";
-  if (category.includes("presentation")) return "Presentation";
-  if (category.includes("gradesheet") || category.includes("tabulation")) {
-    return "Gradesheet";
-  }
-  if (category.includes("attendance")) return "Attendance report";
-  if (
-    category.includes("class_routine") ||
-    category.includes("class_schedule")
-  ) {
-    return "Class Routine";
-  }
-  if (category.includes("lecture_sample")) {
-    return "Lecture Sample";
-  }
-  if (category.includes("teacher_profile")) {
-    return "Teacher's Profile";
-  }
-  if (category.includes("experiment")) return "Lab Experiment List";
-  if (category.includes("assignment_list")) return "Lab Assignment List";
-  if (category.includes("project_final")) return "Project Final";
-  if (category.includes("project_report")) return "Project Reports";
-  if (category.includes("project_list")) return "Project List";
-
-  return "Other Documents";
-}
-
-function groupSlots(slots: SlotDefinition[], isLabCourse: boolean): SlotGroup[] {
-  const groups = new Map<string, SlotDefinition[]>();
-
-  for (const slot of slots) {
-    const title = getGroupTitle(slot);
-    groups.set(title, [...(groups.get(title) ?? []), slot]);
-  }
-
-  return Array.from(groups, ([title, groupedSlots]) => ({
-    title,
-    slots: groupedSlots,
-  })).sort((left, right) => {
-    const groupOrder = isLabCourse ? LAB_GROUP_ORDER : GROUP_ORDER;
-    const leftIndex = groupOrder.indexOf(left.title);
-    const rightIndex = groupOrder.indexOf(right.title);
-
-    return (
-      (leftIndex === -1 ? groupOrder.length : leftIndex) -
-      (rightIndex === -1 ? groupOrder.length : rightIndex)
-    );
-  });
-}
-
 function isGroupComplete(
-  group: SlotGroup,
+  group: SectionSlotGroup,
   entryBySlotKey: Map<string, FileEntry>,
 ) {
   const requiredSlots = group.slots.filter(isRequiredSlot);
@@ -214,16 +105,16 @@ function isGroupComplete(
   return requiredSlots.every((slot) => entryBySlotKey.has(getSlotKey(slot)));
 }
 
-function isCompactGroup(group: SlotGroup) {
+function isCompactGroup(group: SectionSlotGroup) {
   return DOCUMENT_GROUP_TITLES.has(group.title) && group.slots.length === 1;
 }
 
-function isRecordGroup(group: SlotGroup) {
+function isRecordGroup(group: SectionSlotGroup) {
   return RECORD_GROUP_TITLES.has(group.title) && group.slots.length === 1;
 }
 
 function getGroupUploadedCount(
-  group: SlotGroup,
+  group: SectionSlotGroup,
   entryBySlotKey: Map<string, FileEntry>,
 ) {
   return group.slots
@@ -231,7 +122,7 @@ function getGroupUploadedCount(
     .filter((slot) => entryBySlotKey.has(getSlotKey(slot))).length;
 }
 
-function getGroupRequiredCount(group: SlotGroup) {
+function getGroupRequiredCount(group: SectionSlotGroup) {
   return group.slots.filter(isRequiredSlot).length;
 }
 
@@ -246,7 +137,7 @@ function getSectionPeople(section: Section) {
 }
 
 function renderGroupSlots(
-  group: SlotGroup,
+  group: SectionSlotGroup,
   displayEntryBySlotKey: Map<string, FileEntry>,
   completedEntryBySlotKey: Map<string, FileEntry>,
   handleUpload: (slot: SlotDefinition, file: File) => Promise<FileEntry>,
@@ -283,14 +174,22 @@ function renderGroupSlots(
         : undefined;
 
     nodes.push(
-      <SlotCard
+      <div
         key={getSlotKey(slot)}
-        slot={slot}
-        fileEntry={displayEntryBySlotKey.get(getSlotKey(slot)) ?? null}
-        disabledReason={disabledReason}
-        onUpload={handleUpload}
-        onDelete={handleDelete}
-      />,
+        id={`lab-slot-${slot.category}`}
+        role="group"
+        aria-label={slot.label}
+        tabIndex={-1}
+        className="grid min-w-0 scroll-mt-4 rounded-lg focus:outline-2 focus:outline-offset-2 focus:outline-[var(--ring)]"
+      >
+        <SlotCard
+          slot={slot}
+          fileEntry={displayEntryBySlotKey.get(getSlotKey(slot)) ?? null}
+          disabledReason={disabledReason}
+          onUpload={handleUpload}
+          onDelete={handleDelete}
+        />
+      </div>,
     );
   }
 
@@ -305,6 +204,19 @@ export function SectionUploadPage({
 }: SectionUploadPageProps) {
   const [entries, setEntries] = useState(fileEntries);
   const [isExportingZip, setIsExportingZip] = useState(false);
+  const [pendingOperations, setPendingOperations] = useState(0);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchGroup, setBatchGroup] = useState<SectionSlotGroup | null>(null);
+  const pendingOperationsRef = useRef(0);
+  const batchLocked = useRef(false);
+  const exportingRef = useRef(false);
+  const uploadingSlots = useRef(new Set<string>());
+  const batchTrigger = useRef<HTMLButtonElement | null>(null);
+
+  function changePendingOperations(change: number) {
+    pendingOperationsRef.current += change;
+    setPendingOperations(pendingOperationsRef.current);
+  }
   const displayEntryBySlotKey = useMemo(() => {
     const map = new Map<string, FileEntry>();
 
@@ -332,9 +244,23 @@ export function SectionUploadPage({
   const progress =
     requiredSlotCount > 0 ? (uploadedCount / requiredSlotCount) * 100 : 0;
   const isLabCourse = course.course_type === "Lab";
+  const searchParams = useSearchParams();
+  const requestedSlot = isLabCourse && searchParams.get("review") === "missing"
+    ? searchParams.get("slot")
+    : null;
+  const readinessSlot = slots.find((slot) => slot.category === requestedSlot && isRequiredSlot(slot))?.category;
+  useEffect(() => {
+    if (!readinessSlot) return;
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById(`lab-slot-${readinessSlot}`);
+      target?.scrollIntoView({ block: "start", behavior: "instant" });
+      target?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [readinessSlot, section.id]);
   const groupedSlots = useMemo(
-    () => groupSlots(slots, isLabCourse),
-    [isLabCourse, slots],
+    () => getSectionSlotGroups(slots, course.course_type),
+    [course.course_type, slots],
   );
   const isProjectCourse = course.course_type === "Project";
   const regularGroups = groupedSlots.filter(
@@ -366,7 +292,8 @@ export function SectionUploadPage({
           />
           <div>
             <h1 className="text-3xl font-semibold tracking-normal">
-              {course.course_code} - Section {section.section_label}
+              <span className="font-mono text-[.88em]">{course.course_code}</span>
+              {" - "}Section {section.section_label}
             </h1>
             <p className="mt-2 text-sm text-[var(--text-faded)]">
               {getSectionPeople(section)}
@@ -388,8 +315,7 @@ export function SectionUploadPage({
     );
   }
 
-  async function handleUpload(slot: SlotDefinition, file: File) {
-    const slotKey = getSlotKey(slot);
+  function getUploadFilename(slot: SlotDefinition, file: File) {
     const filenameParams = {
       courseCode: course.course_code,
       sectionLabel: section.section_label,
@@ -398,6 +324,20 @@ export function SectionUploadPage({
       quizQuestionSet: getQuizQuestionSetForPreview(slot),
       extensionOverride: getUploadExtensionOverride(slot, file.name),
     };
+    return getAlreadyFormattedQuizQuestionFilename(slot, {
+      ...filenameParams,
+      originalFilename: file.name,
+    }) ?? generateFilename(slot, filenameParams);
+  }
+
+  async function handleUpload(slot: SlotDefinition, file: File, partOfBatch = false) {
+    if (batchLocked.current && !partOfBatch) {
+      throw new Error("Wait for the representative uploads to finish.");
+    }
+    const slotKey = getSlotKey(slot);
+    if (uploadingSlots.current.has(slotKey) || displayEntryBySlotKey.has(slotKey)) {
+      throw new Error("This slot already has a file or an upload in progress.");
+    }
     const optimisticEntry: FileEntry = {
       id: `optimistic:${slotKey}`,
       course_id: course.id,
@@ -406,16 +346,14 @@ export function SectionUploadPage({
       sub_category: slot.subCategory,
       quiz_number: slot.quizNumber,
       original_filename: file.name,
-      renamed_filename:
-        getAlreadyFormattedQuizQuestionFilename(slot, {
-          ...filenameParams,
-          originalFilename: file.name,
-        }) ?? generateFilename(slot, filenameParams),
+      renamed_filename: getUploadFilename(slot, file),
       storage_path: "",
       storage_url: "",
       uploaded_at: new Date().toISOString(),
     };
 
+    uploadingSlots.current.add(slotKey);
+    changePendingOperations(1);
     setEntries((current) => [
       optimisticEntry,
       ...current.filter((entry) => getFileEntryKey(entry) !== slotKey),
@@ -431,30 +369,95 @@ export function SectionUploadPage({
         section,
       );
 
-      const freshEntries = await getFileEntriesBySection(section.id);
-      toast.success("File uploaded.");
-      setEntries(freshEntries);
+      setEntries((current) => [
+        uploadedEntry,
+        ...current.filter((entry) => getFileEntryKey(entry) !== slotKey),
+      ]);
+      if (!partOfBatch) toast.success("File uploaded.");
 
       return uploadedEntry;
     } catch (error) {
       try {
-        setEntries(await getFileEntriesBySection(section.id));
+        const refreshedEntries = await getFileEntriesBySection(section.id);
+        setEntries((current) => [
+          ...current.filter((entry) => getFileEntryKey(entry) !== slotKey),
+          ...refreshedEntries.filter((entry) => getFileEntryKey(entry) === slotKey),
+        ]);
       } catch {
         setEntries((current) =>
           current.filter((entry) => entry.id !== optimisticEntry.id),
         );
       }
       throw error;
+    } finally {
+      uploadingSlots.current.delete(slotKey);
+      changePendingOperations(-1);
+    }
+  }
+
+  function openRepresentativeBatch(title: string, representatives: SlotDefinition[], button: HTMLButtonElement) {
+    if (pendingOperationsRef.current || exportingRef.current) return;
+    batchTrigger.current = button;
+    setBatchGroup({ title, slots: representatives });
+    setBatchOpen(true);
+  }
+
+  async function handleBatchUpload(
+    uploads: RepresentativeUpload[],
+    onStart: (index: number) => void,
+    onFinish: (index: number, result: RepresentativeUploadResult) => void,
+  ) {
+    if (pendingOperationsRef.current || exportingRef.current) {
+      throw new Error("Wait for the current file action to finish and try again.");
+    }
+    batchLocked.current = true;
+    changePendingOperations(1);
+    try {
+      for (const [index, { slot, file }] of uploads.entries()) {
+        onStart(index);
+        try {
+          const entry = await handleUpload(slot, file, true);
+          onFinish(index, { savedFilename: entry.renamed_filename });
+        } catch (error) {
+          onFinish(index, {
+            error: error instanceof Error && error.message ? error.message : "Upload failed. Try again.",
+          });
+        }
+      }
+    } finally {
+      batchLocked.current = false;
+      changePendingOperations(-1);
+    }
+  }
+
+  async function handleReplace(_slot: SlotDefinition, file: File, fileEntry: FileEntry) {
+    if (batchLocked.current) throw new Error("Wait for the representative uploads to finish.");
+    changePendingOperations(1);
+    try {
+      const replacement = await replaceFile(file, fileEntry);
+      setEntries((current) => current.map((entry) =>
+        entry.id === fileEntry.id ? replacement : entry,
+      ));
+      return replacement;
+    } finally {
+      changePendingOperations(-1);
     }
   }
 
   async function handleDelete(fileEntry: FileEntry) {
-    await deleteFile(fileEntry.id, fileEntry.storage_path);
-    setEntries(await getFileEntriesBySection(section.id));
+    if (batchLocked.current) throw new Error("Wait for the representative uploads to finish.");
+    changePendingOperations(1);
+    try {
+      await deleteFile(fileEntry.id, fileEntry.storage_path);
+      setEntries((current) => current.filter((entry) => entry.id !== fileEntry.id));
+    } finally {
+      changePendingOperations(-1);
+    }
   }
 
   async function handleExportSectionZip() {
-    if (isExportingZip) {
+    if (exportingRef.current || pendingOperationsRef.current > 0) {
+      if (course.course_type === "Theory") throw new Error("Wait for file changes to finish before exporting.");
       return;
     }
 
@@ -463,10 +466,12 @@ export function SectionUploadPage({
     );
 
     if (exportEntries.length === 0) {
+      if (course.course_type === "Theory") throw new Error("No uploaded files to export.");
       toast.error("No uploaded files to export.");
       return;
     }
 
+    exportingRef.current = true;
     setIsExportingZip(true);
 
     try {
@@ -478,12 +483,56 @@ export function SectionUploadPage({
       downloadBlob(blob, getSectionZipFilename(section));
       toast.success("Section ZIP exported.");
     } catch (error) {
+      if (course.course_type === "Theory") throw error;
       toast.error(
         error instanceof Error ? error.message : "ZIP export failed.",
       );
     } finally {
+      exportingRef.current = false;
       setIsExportingZip(false);
     }
+  }
+
+  const batchDialog = batchGroup && (
+    <RepresentativeBatchUpload
+      title={batchGroup.title}
+      slots={batchGroup.slots}
+      availableSlots={batchGroup.slots.filter((slot) => !displayEntryBySlotKey.has(getSlotKey(slot)))}
+      open={batchOpen}
+      onClose={() => setBatchOpen(false)}
+      finalFocus={() => {
+        const trigger = batchTrigger.current;
+        return trigger?.isConnected && !trigger.disabled
+          ? trigger
+          : document.querySelector<HTMLElement>("[data-batch-focus-fallback]");
+      }}
+      getFilename={getUploadFilename}
+      onUpload={handleBatchUpload}
+    />
+  );
+
+  if (course.course_type === "Theory") {
+    return (
+      <>
+        <TheorySectionWorkspace
+          course={course}
+          section={section}
+          groups={groupedSlots}
+          displayEntries={displayEntryBySlotKey}
+          completedEntries={completedEntryBySlotKey}
+          uploadedCount={uploadedCount}
+          requiredCount={requiredSlotCount}
+          isExporting={isExportingZip}
+          pendingOperations={pendingOperations > 0}
+          onReplace={handleReplace}
+          onExport={handleExportSectionZip}
+          onUpload={handleUpload}
+          onDelete={handleDelete}
+          onOpenBatch={openRepresentativeBatch}
+        />
+        {batchDialog}
+      </>
+    );
   }
 
   return (
@@ -498,8 +547,9 @@ export function SectionUploadPage({
         />
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
-            <h1 className="text-3xl font-semibold tracking-normal">
-              {course.course_code} - Section {section.section_label}
+            <h1 className="text-3xl font-semibold tracking-normal" tabIndex={-1} data-batch-focus-fallback>
+              <span className="font-mono text-[.88em]">{course.course_code}</span>
+              {" - "}Section {section.section_label}
             </h1>
             <p className="mt-2 text-sm text-[var(--text-faded)]">
               {getSectionPeople(section)}
@@ -508,7 +558,7 @@ export function SectionUploadPage({
           <Button
             variant="outline"
             onClick={handleExportSectionZip}
-            disabled={isExportingZip}
+            disabled={isExportingZip || pendingOperations > 0}
           >
             <FileArchive />
             {isExportingZip ? "Exporting..." : "Export Section ZIP"}
@@ -534,16 +584,27 @@ export function SectionUploadPage({
         <div className="space-y-8">
           {regularGroups.map((group) => {
             const isComplete = isGroupComplete(group, completedEntryBySlotKey);
+            const representatives = getRepresentativeSlots(group.slots);
+            const hasOpenRepresentativeSlot = representatives.some(
+              (slot) => !displayEntryBySlotKey.has(getSlotKey(slot)),
+            );
 
             return (
               <section key={group.title} className="space-y-3">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-lg font-semibold">{group.title}</h2>
                   {isComplete ? (
                     <span className="flex size-5 items-center justify-center rounded-full bg-emerald-500 text-white">
                       <Check className="size-3" />
                     </span>
                   ) : null}
+                  {hasOpenRepresentativeSlot && (
+                    <RepresentativeBatchButton
+                      title={group.title}
+                      disabled={pendingOperations > 0 || isExportingZip}
+                      onClick={(button) => openRepresentativeBatch(group.title, representatives, button)}
+                    />
+                  )}
                 </div>
                 <div className="grid gap-4 lg:grid-cols-2">
                   {renderGroupSlots(
@@ -658,6 +719,7 @@ export function SectionUploadPage({
           </ul>
         </aside>
       </div>
+      {batchDialog}
     </div>
   );
 }

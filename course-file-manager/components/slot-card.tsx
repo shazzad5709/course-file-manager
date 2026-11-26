@@ -145,11 +145,11 @@ export function SlotCard({
                 <Check className="mt-0.5 size-4 shrink-0 text-primary" />
               )}
               <div className="min-w-0 flex-1">
-                <p className="break-words text-sm font-medium">
+                <p className="break-words font-mono text-sm font-medium">
                   {fileEntry.renamed_filename}
                 </p>
                 <p className="mt-1 break-words text-xs text-[var(--text-faded)]">
-                  Original: {fileEntry.original_filename}
+                  Original: <span className="font-mono">{fileEntry.original_filename}</span>
                 </p>
               </div>
             </div>

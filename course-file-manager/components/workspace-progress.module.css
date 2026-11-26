@@ -1,0 +1,12 @@
+.progress { min-width: 0; color: var(--text-faded); font-size: 13px; }
+.summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.label { color: var(--text-default); font-weight: 600; }
+.count { font-variant-numeric: tabular-nums; }
+.state { margin-left: auto; font-size: 12px; }
+.track { height: 5px; margin-top: 7px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--text-faded) 16%, var(--elevated)); }
+.fill { display: block; height: 100%; border-radius: inherit; background: var(--workspace-accent, #3269b3); }
+.complete { background: #27805a; }
+.compact { font-size: 12px; }
+.compact .track { height: 4px; margin-top: 5px; }
+:global([data-theme="dark"]) .progress { --text-faded: #a4abb6; --workspace-accent: #8ab4f0; }
+:global([data-theme="dark"]) .complete { background: #71c99a; }
